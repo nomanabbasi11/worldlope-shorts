@@ -52,7 +52,8 @@ jobs:
               json={"article": article},
               timeout=240
           )
-          response.raise_for_status()
+          if not response.ok:
+              raise Exception(f"WORLDLOPE Worker returned {response.status}: {response.text}")
           data = response.json()
 
           title = data["title"]

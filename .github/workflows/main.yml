@@ -9,64 +9,142 @@ permissions:
 jobs:
   create-short:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
           python -m pip install requests google-api-python-client google-auth
 
-      - name: Generate news Short
+      - name: Generate and upload Short
         env:
           WORKER_URL: https://worldlope-shorts-agent.muhammadnomanabbasi831.workers.dev
           YOUTUBE_CLIENT_JSON: ${{ secrets.YOUTUBE_CLIENT_JSON }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: |
           cat > create_short.py <<'PY'
-          import os, json, base64, requests, subprocess, textwrap, xml.etree.ElementTree as ET
+          import os, json, base64, requests, subprocess, textwrap, time
+          import xml.etree.ElementTree as ET
+
           from google.oauth2.credentials import Credentials
           from google.auth.transport.requests import Request
           from googleapiclient.discovery import build
           from googleapiclient.http import MediaFileUpload
 
-          # Find a recent news headline from BBC World RSS
+          # Check GitHub secrets
+          for key in ["YOUTUBE_CLIENT_JSON", "YOUTUBE_REFRESH_TOKEN"]:
+              if not os.environ.get(key):
+                  raise Exception("Missing GitHub secret: " + key)
+
+          # Get latest BBC World news
           rss = requests.get(
               "https://feeds.bbci.co.uk/news/world/rss.xml",
               timeout=30
           )
           rss.raise_for_status()
+
           root = ET.fromstring(rss.content)
           item = root.find("./channel/item")
+
           if item is None:
               raise Exception("No news item found")
 
-          headline = item.findtext("title", "")
-          description = item.findtext("description", "")
-          article = f"News headline: {headline}\nDetails: {description}\nWrite only a factual short news narration. Do not invent facts."
+          headline = item.findtext("title", "").strip()
+          description = item.findtext("description", "").strip()
 
-          # Ask the existing WORLDLOPE Worker for script and voice
-          response = requests.post(
-              os.environ["WORKER_URL"] + "/generate",
-              json={"article": article},
-              timeout=240
+          if not headline:
+              raise Exception("News headline is empty")
+
+          article = (
+              f"News headline: {headline}\n"
+              f"Details: {description}\n"
+              "Write a factual English YouTube Shorts narration "
+              "of 35 to 60 seconds. Use only supplied facts. "
+              "Do not invent details. Return a title and script."
           )
-          if not response.ok:
-              raise Exception(f"WORLDLOPE Worker returned {response.status}: {response.text}")
-          data = response.json()
 
-          title = data["title"]
-          script = data["script"]
-          audio = data["audioBase64"]
+          # Generate script and voice with WORLDLOPE Worker
+          response = None
 
-          with open("voice.wav", "wb") as f:
-              f.write(base64.b64decode(audio))
+          for attempt in range(1, 4):
+              try:
+                  print(f"Calling WORLDLOPE Worker: attempt {attempt}")
 
-          # Create readable subtitles
+                  response = requests.post(
+                      os.environ["WORKER_URL"] + "/generate",
+                      json={"article": article},
+                      timeout=300
+                  )
+
+                  if response.ok:
+                      break
+
+                  print("Worker HTTP error:", response.status_code)
+                  print("Worker details:", response.text[:4000])
+
+              except requests.RequestException as error:
+                  print("Worker connection error:", str(error))
+
+              if attempt < 3:
+                  time.sleep(20)
+
+          if response is None or not response.ok:
+              raise Exception(
+                  "WORLDLOPE Worker failed after 3 attempts. "
+                  "Read the Worker details printed above."
+              )
+
+          try:
+              data = response.json()
+          except ValueError:
+              raise Exception("Worker returned invalid JSON: " + response.text[:2000])
+
+          if data.get("error"):
+              raise Exception("Worker error: " + str(data["error"]))
+
+          title = data.get("title")
+          script = data.get("script")
+          audio = data.get("audioBase64")
+
+          if not title or not script or not audio:
+              raise Exception(
+                  "Missing title, script or audioBase64. "
+                  "Returned fields: " + str(list(data.keys()))
+              )
+
+          # Decode narration
+          try:
+              audio_bytes = base64.b64decode(audio, validate=True)
+              with open("voice.wav", "wb") as file:
+                  file.write(audio_bytes)
+          except Exception as error:
+              raise Exception("Audio decoding failed: " + str(error))
+
+          # Check narration duration
+          duration = float(subprocess.check_output([
+              "ffprobe", "-v", "error",
+              "-show_entries", "format=duration",
+              "-of", "default=noprint_wrappers=1:nokey=1",
+              "voice.wav"
+          ]).decode().strip())
+
+          if duration <= 0:
+              raise Exception("Audio duration is zero")
+
+          # Create subtitles
           words = script.split()
           lines = textwrap.wrap(" ".join(words), width=38)
           chunks = [" ".join(lines[i:i+2]) for i in range(0, len(lines), 2)]
+
+          if not chunks:
+              raise Exception("Narration script is empty")
 
           def stamp(seconds):
               ms = int(seconds * 1000)
@@ -75,29 +153,21 @@ jobs:
               s, ms = divmod(ms, 1000)
               return f"{h:02}:{m:02}:{s:02},{ms:03}"
 
-          duration = float(subprocess.check_output([
-              "ffprobe", "-v", "error", "-show_entries",
-              "format=duration", "-of", "default=noprint_wrappers=1:nokey=1",
-              "voice.wav"
-          ]).decode().strip())
-
-          with open("captions.srt", "w", encoding="utf-8") as f:
+          with open("captions.srt", "w", encoding="utf-8") as file:
               for i, chunk in enumerate(chunks):
                   start = duration * i / len(chunks)
                   end = duration * (i + 1) / len(chunks)
-                  f.write(f"{i+1}\n{stamp(start)} --> {stamp(end)}\n{chunk}\n\n")
+                  file.write(
+                      f"{i+1}\n{stamp(start)} --> {stamp(end)}\n"
+                      f"{chunk}\n\n"
+                  )
 
-          # Render vertical branded video with narration and subtitles
-          safe_title = title.replace("'", "").replace(":", " ")
-          with open("title.txt", "w", encoding="utf-8") as f:
-              f.write(safe_title)
+          # Save headline
+          with open("title.txt", "w", encoding="utf-8") as file:
+              file.write(title.replace("\n", " ")[:100])
 
-          subprocess.run([
-              "ffmpeg", "-y",
-              "-f", "lavfi", "-i",
-              f"color=c=0x071426:s=1080x1920:r=30:d={duration}",
-              "-i", "voice.wav",
-              "-vf",
+          # Render vertical news video
+          filters = (
               "drawbox=x=0:y=0:w=1080:h=180:color=0x102c48:t=fill,"
               "drawbox=x=0:y=1700:w=1080:h=220:color=0x9b111e:t=fill,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
@@ -108,17 +178,34 @@ jobs:
               "textfile=title.txt:fontcolor=white:fontsize=52:"
               "x=(w-text_w)/2:y=330:"
               "box=1:boxcolor=0x102c48@0.75:boxborderw=24,"
-              "subtitles=captions.srt:force_style='FontName=DejaVu Sans,FontSize=22,"
-              "Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-              "Outline=2,Alignment=2,MarginV=260'",
-              "-c:v", "libx264", "-preset", "ultrafast",
-              "-pix_fmt", "yuv420p", "-c:a", "aac",
-              "-b:a", "128k", "-shortest", "short.mp4"
+              "subtitles=captions.srt:force_style='FontName=DejaVu Sans,"
+              "FontSize=22,Bold=1,Outline=2,Alignment=2,MarginV=260'"
+          )
+
+          subprocess.run([
+              "ffmpeg", "-y",
+              "-f", "lavfi", "-i",
+              f"color=c=0x071426:s=1080x1920:r=30:d={duration}",
+              "-i", "voice.wav",
+              "-vf", filters,
+              "-c:v", "libx264",
+              "-preset", "ultrafast",
+              "-pix_fmt", "yuv420p",
+              "-c:a", "aac",
+              "-b:a", "128k",
+              "-shortest",
+              "short.mp4"
           ], check=True)
 
-          # Authenticate with YouTube
+          if not os.path.exists("short.mp4") or os.path.getsize("short.mp4") == 0:
+              raise Exception("Video rendering failed")
+
+          print("Video rendered successfully.")
+
+          # YouTube authentication
           client = json.loads(os.environ["YOUTUBE_CLIENT_JSON"])
           info = client.get("installed") or client.get("web")
+
           if not info:
               raise Exception("Invalid YouTube client JSON")
 
@@ -130,15 +217,21 @@ jobs:
               client_secret=info["client_secret"],
               scopes=["https://www.googleapis.com/auth/youtube.upload"]
           )
+
           credentials.refresh(Request())
 
           youtube = build("youtube", "v3", credentials=credentials)
+
+          # Upload as UNLISTED for review
           upload = youtube.videos().insert(
               part="snippet,status",
               body={
                   "snippet": {
                       "title": title[:100],
-                      "description": "WORLDLOPE NEWS | Global News. Every Moment.",
+                      "description": (
+                          "WORLDLOPE NEWS | Global News. Every Moment.\n"
+                          "News source: BBC World"
+                      ),
                       "categoryId": "25"
                   },
                   "status": {
@@ -147,11 +240,17 @@ jobs:
                   }
               },
               media_body=MediaFileUpload(
-                  "short.mp4", mimetype="video/mp4", resumable=True
+                  "short.mp4",
+                  mimetype="video/mp4",
+                  resumable=True
               )
           ).execute()
 
           print("UNLISTED VIDEO UPLOADED:", upload["id"])
+          print(
+              "VIDEO LINK: https://www.youtube.com/watch?v="
+              + upload["id"]
+          )
           PY
 
           python create_short.py

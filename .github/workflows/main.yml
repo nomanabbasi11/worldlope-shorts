@@ -43,31 +43,39 @@ jobs:
               if not os.environ.get(key):
                   raise Exception("Missing GitHub secret: " + key)
 
-          # Get latest BBC World news
-          rss = requests.get(
-              "https://feeds.bbci.co.uk/news/world/rss.xml",
-              timeout=30
+          # Get the latest published WORLDLOPE Blogger post (not BBC RSS)
+          blogger_feed = (
+              "https://worldlope.blogspot.com/feeds/posts/default"
+              "?alt=rss&max-results=1"
           )
+          rss = requests.get(blogger_feed, timeout=30)
           rss.raise_for_status()
 
           root = ET.fromstring(rss.content)
           item = root.find("./channel/item")
 
           if item is None:
-              raise Exception("No news item found")
+              raise Exception("No published WORLDLOPE Blogger post found")
 
           headline = item.findtext("title", "").strip()
+          post_url = item.findtext("link", "").strip()
           description = item.findtext("description", "").strip()
 
-          if not headline:
-              raise Exception("News headline is empty")
+          # Blogger may provide the full post as content:encoded
+          content_node = item.find("{http://purl.org/rss/1.0/modules/content/}encoded")
+          if content_node is not None and content_node.text:
+              description = content_node.text.strip()
+
+          if not headline or not post_url:
+              raise Exception("Blogger post title or link is empty")
 
           article = (
-              f"News headline: {headline}\n"
-              f"Details: {description}\n"
-              "Write a factual English YouTube Shorts narration "
-              "of 35 to 60 seconds. Use only supplied facts. "
-              "Do not invent details. Return a title and script."
+              f"WORLDLOPE Blogger article title: {headline}\n"
+              f"Article URL: {post_url}\n"
+              f"Article content: {description}\n"
+              "Create a factual English WORLDLOPE NEWS YouTube Shorts narration "
+              "of 35 to 60 seconds based ONLY on this Blogger article. "
+              "Do not add outside news or invent details. Return a title and script."
           )
 
           # Generate script and voice with WORLDLOPE Worker
@@ -230,12 +238,12 @@ jobs:
                       "title": title[:100],
                       "description": (
                           "WORLDLOPE NEWS | Global News. Every Moment.\n"
-                          "News source: BBC World"
+                          f"News source: WORLDLOPE Blogger\\nArticle: {post_url}"
                       ),
                       "categoryId": "25"
                   },
                   "status": {
-                      "privacyStatus": "unlisted",
+                      "privacyStatus": "private",
                       "selfDeclaredMadeForKids": False
                   }
               },

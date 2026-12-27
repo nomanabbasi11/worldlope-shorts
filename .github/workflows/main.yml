@@ -74,7 +74,8 @@ jobs:
               f"Article URL: {post_url}\n"
               f"Article content: {description}\n"
               "Create a factual English WORLDLOPE NEWS YouTube Shorts narration "
-              "of 35 to 60 seconds based ONLY on this Blogger article. "
+              "of exactly 65 to 75 spoken words, suitable for a 30-second video, "
+              "based ONLY on this Blogger article. "
               "Do not add outside news or invent details. Return a title and script."
           )
 
@@ -180,32 +181,32 @@ jobs:
           with open("title.txt", "w", encoding="utf-8") as file:
               file.write(title.replace("\n", " ")[:100])
 
-          # Download a free presenter clip from Pixabay (Pixabay Content License).
-          # This is stock presenter footage with narration; it is not AI lip-sync.
-          import re, html
-          presenter_page = requests.get(
-              "https://pixabay.com/videos/woman-presenter-speaking-gesture-89879/",
-              timeout=45,
-              headers={"User-Agent": "Mozilla/5.0"}
+          # Download a free vertical presenter clip from Pexels.
+          # Pexels video 7525368 is a 9:16 professional woman speaking in a suit.
+          # It is stock footage with voice-over, not AI lip-sync.
+          presenter_url = "https://www.pexels.com/download/video/7525371/"
+          print("Downloading free Pexels presenter footage.")
+          presenter_response = requests.get(
+              presenter_url,
+              timeout=180,
+              allow_redirects=True,
+              headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
           )
-          presenter_page.raise_for_status()
-          video_urls = re.findall(
-              r'https://cdn\.pixabay\.com/video/[^\s"<>]+?\.mp4',
-              presenter_page.text
-          )
-          video_urls = [html.unescape(u).replace("\\u0026", "&") for u in video_urls]
-          if not video_urls:
-              raise Exception("Could not find the Pixabay presenter MP4 URL.")
-          presenter_url = video_urls[0]
-          print("Downloading Pixabay presenter footage.")
-          presenter_response = requests.get(presenter_url, timeout=180, stream=True)
           presenter_response.raise_for_status()
           with open("presenter.mp4", "wb") as video_file:
-              for part in presenter_response.iter_content(chunk_size=1024 * 1024):
-                  if part:
-                      video_file.write(part)
+              video_file.write(presenter_response.content)
           if os.path.getsize("presenter.mp4") < 100000:
-              raise Exception("Downloaded presenter video is unexpectedly small.")
+              raise Exception(
+                  "Pexels download did not return a valid video file. "
+                  f"Content-Type: {presenter_response.headers.get('content-type')}"
+              )
+          probe = subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=noprint_wrappers=1:nokey=1", "presenter.mp4"],
+              capture_output=True, text=True
+          )
+          if probe.returncode != 0:
+              raise Exception("Pexels response is not a playable MP4: " + probe.stderr[:1000])
 
           # Create a real graphic logo mark (globe icon), not text pretending to be a logo.
           from PIL import Image, ImageDraw
@@ -230,8 +231,8 @@ jobs:
               "drawbox=x=55:y=330:w=970:h=520:color=0x16436b@0.45:t=5,"
               "drawbox=x=55:y=880:w=970:h=520:color=0x16436b@0.45:t=5"
               "[studio];"
-              "[2:v]crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920,"
-              "format=rgba,colorkey=0x0000ff:0.22:0.12[anchor];"
+              "[2:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+              "crop=1080:1920,setsar=1[anchor];"
               "[studio][anchor]overlay=0:0:shortest=1[scene];"
               "[3:v]scale=150:150[logo];"
               "[scene][logo]overlay=45:35[branded];"

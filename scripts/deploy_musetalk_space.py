@@ -7,14 +7,16 @@ def main():
     if not token:
         raise SystemExit("Missing HF_TOKEN. Add a Hugging Face write token to GitHub Actions secrets.")
 
-    space_slug = "worldlope-musetalk"
-    print("Creating or updating your private MuseTalk 1.5 ZeroGPU Space...")
+    from huggingface_hub import HfApi
+    username = HfApi(token=token).whoami()["name"]
+    space_slug = f"{username}/worldlope-musetalk"
+    print("Creating or updating your public MuseTalk 1.5 ZeroGPU Space...")
     try:
         client = Client.duplicate(
             "henrybit/musetalk-1-5",
             to_id=space_slug,
             hf_token=token,
-            private=True,
+            private=False,
             hardware="zero-gpu",
             verbose=True,
         )
@@ -24,7 +26,7 @@ def main():
             "henrybit/musetalk-1-5",
             to_id=space_slug,
             token=token,
-            private=True,
+            private=False,
             hardware="zero-gpu",
             verbose=True,
         )
@@ -36,7 +38,7 @@ def main():
 
     print("WORLDLOPE_MUSETALK_SPACE_READY")
     print("Space slug:", space_slug)
-    print("The Space is private and configured for ZeroGPU.")
+    print("The Space is public and configured for ZeroGPU. Do not upload private or sensitive media.")
     print("First startup downloads the model weights and may take several minutes.")
 
 if __name__ == "__main__":

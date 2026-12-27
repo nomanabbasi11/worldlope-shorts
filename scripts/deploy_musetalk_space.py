@@ -17,7 +17,7 @@ def main():
             to_id=space_slug,
             hf_token=token,
             private=False,
-            hardware="zero-gpu",
+            hardware="zero-a10g",
             verbose=True,
         )
     except TypeError:
@@ -39,6 +39,7 @@ def main():
     print("WORLDLOPE_MUSETALK_SPACE_READY")
     print("Space slug:", space_slug)
     print("The Space is public and configured for ZeroGPU. Do not upload private or sensitive media.")
+    print("Free Hugging Face accounts currently have only 5 GPU minutes per day; this is for a limited proof-of-concept, not 10 daily Shorts.")
     print("First startup downloads the model weights and may take several minutes.")
 
 if __name__ == "__main__":

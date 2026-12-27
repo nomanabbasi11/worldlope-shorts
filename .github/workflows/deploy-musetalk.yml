@@ -2,6 +2,11 @@ name: Deploy WORLDLOPE MuseTalk Lip Sync
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/deploy_musetalk_space.py'
+      - '.github/workflows/deploy-musetalk.yml'
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ jobs:
       - name: Install Hugging Face client
         run: python -m pip install --upgrade gradio_client huggingface_hub
 
-      - name: Create private MuseTalk Space
+      - name: Create public MuseTalk Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python scripts/deploy_musetalk_space.py

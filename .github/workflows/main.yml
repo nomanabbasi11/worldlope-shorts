@@ -135,16 +135,22 @@ jobs:
           except Exception as error:
               raise Exception("Audio decoding failed: " + str(error))
 
-          # Check narration duration
-          duration = float(subprocess.check_output([
+          # Check narration duration and fit it to exactly 30 seconds
+          source_duration = float(subprocess.check_output([
               "ffprobe", "-v", "error",
               "-show_entries", "format=duration",
               "-of", "default=noprint_wrappers=1:nokey=1",
               "voice.wav"
           ]).decode().strip())
 
-          if duration <= 0:
+          if source_duration <= 0:
               raise Exception("Audio duration is zero")
+
+          subprocess.run([
+              "ffmpeg", "-y", "-i", "voice.wav", "-af", "apad", "-t", "30", "voice_30.wav"
+          ], check=True)
+          os.replace("voice_30.wav", "voice.wav")
+          duration = 30.0
 
           # Create subtitles
           words = script.split()
@@ -176,16 +182,23 @@ jobs:
 
           # Render vertical news video
           filters = (
-              "drawbox=x=0:y=0:w=1080:h=180:color=0x102c48:t=fill,"
-              "drawbox=x=0:y=1700:w=1080:h=220:color=0x9b111e:t=fill,"
+              "drawbox=x=0:y=0:w=1080:h=190:color=0x071b46:t=fill,"
+              "drawbox=x=0:y=190:w=1080:h=8:color=0xd50000:t=fill,"
+              "drawbox=x=55:y=300:w=970:h=220:color=0x102a50@0.92:t=fill,"
+              "drawbox=x=0:y=1650:w=1080:h=120:color=0xd50000:t=fill,"
+              "drawbox=x=0:y=1770:w=1080:h=150:color=0x071b46:t=fill,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='WORLDLOPE':fontcolor=white:fontsize=66:x=70:y=75,"
+              "text='WORLDLOPE NEWS':fontcolor=white:fontsize=62:x=65:y=58,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='LIVE':fontcolor=white:fontsize=48:x=850:y=85,"
+              "text='LIVE':fontcolor=0xff3333:fontsize=48:x=880:y=70,"
+              "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+              "text='BREAKING NEWS':fontcolor=0xff3333:fontsize=46:x=70:y=235,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
               "textfile=title.txt:fontcolor=white:fontsize=52:"
-              "x=(w-text_w)/2:y=330:"
-              "box=1:boxcolor=0x102c48@0.75:boxborderw=24,"
+              "x=(w-text_w)/2:y=365:"
+              "box=1:boxcolor=0x102c50@0.85:boxborderw=24,"
+              "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+              "text='FOLLOW FOR THE LATEST NEWS':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=1690,"
               "subtitles=captions.srt:force_style='FontName=DejaVu Sans,"
               "FontSize=22,Bold=1,Outline=2,Alignment=2,MarginV=260'"
           )

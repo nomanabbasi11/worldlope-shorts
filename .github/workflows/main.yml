@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-          python -m pip install requests google-api-python-client google-auth
+          python -m pip install requests google-api-python-client google-auth pillow
 
       - name: Generate and upload Short
         env:
@@ -180,27 +180,82 @@ jobs:
           with open("title.txt", "w", encoding="utf-8") as file:
               file.write(title.replace("\n", " ")[:100])
 
-          # Render vertical news video
-          filters = (
-              "drawbox=x=0:y=0:w=1080:h=190:color=0x071b46:t=fill,"
-              "drawbox=x=0:y=190:w=1080:h=8:color=0xd50000:t=fill,"
-              "drawbox=x=55:y=300:w=970:h=220:color=0x102a50@0.92:t=fill,"
-              "drawbox=x=0:y=1650:w=1080:h=120:color=0xd50000:t=fill,"
-              "drawbox=x=0:y=1770:w=1080:h=150:color=0x071b46:t=fill,"
+          # Download a free presenter clip from Pixabay (Pixabay Content License).
+          # This is stock presenter footage with narration; it is not AI lip-sync.
+          import re, html
+          presenter_page = requests.get(
+              "https://pixabay.com/videos/woman-presenter-speaking-gesture-89879/",
+              timeout=45,
+              headers={"User-Agent": "Mozilla/5.0"}
+          )
+          presenter_page.raise_for_status()
+          video_urls = re.findall(
+              r'https://cdn\\.pixabay\\.com/video/[^\\s"<>]+?\\.mp4',
+              presenter_page.text
+          )
+          video_urls = [html.unescape(u).replace("\\\\u0026", "&") for u in video_urls]
+          if not video_urls:
+              raise Exception("Could not find the Pixabay presenter MP4 URL.")
+          presenter_url = video_urls[0]
+          print("Downloading Pixabay presenter footage.")
+          presenter_response = requests.get(presenter_url, timeout=180, stream=True)
+          presenter_response.raise_for_status()
+          with open("presenter.mp4", "wb") as video_file:
+              for part in presenter_response.iter_content(chunk_size=1024 * 1024):
+                  if part:
+                      video_file.write(part)
+          if os.path.getsize("presenter.mp4") < 100000:
+              raise Exception("Downloaded presenter video is unexpectedly small.")
+
+          # Create a real graphic logo mark (globe icon), not text pretending to be a logo.
+          from PIL import Image, ImageDraw
+          logo = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+          draw = ImageDraw.Draw(logo)
+          draw.ellipse((12, 12, 228, 228), outline=(255, 255, 255, 255), width=12)
+          draw.ellipse((72, 12, 168, 228), outline=(255, 255, 255, 230), width=8)
+          draw.arc((12, 55, 228, 185), 0, 360, fill=(255, 255, 255, 230), width=8)
+          draw.line((20, 120, 220, 120), fill=(255, 255, 255, 230), width=8)
+          logo.save("worldlope_logo.png")
+
+          with open("ticker.txt", "w", encoding="utf-8") as file:
+              file.write("WORLDLOPE NEWS  |  GLOBAL NEWS  |  LATEST DEVELOPMENTS  |  FOLLOW FOR UPDATES")
+
+          # Build a vertical 9:16 newsroom, key out the blue presenter background,
+          # add the graphic logo, headline straps, subtitles and moving ticker.
+          filter_complex = (
+              "[0:v]"
+              "drawbox=x=0:y=0:w=1080:h=230:color=0x071b46:t=fill,"
+              "drawbox=x=0:y=230:w=1080:h=10:color=0xe00016:t=fill,"
+              "drawbox=x=45:y=280:w=990:h=1180:color=0x0b2b55@0.82:t=fill,"
+              "drawbox=x=55:y=330:w=970:h=520:color=0x16436b@0.45:t=5,"
+              "drawbox=x=55:y=880:w=970:h=520:color=0x16436b@0.45:t=5"
+              "[studio];"
+              "[2:v]crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920,"
+              "format=rgba,colorkey=0x0000ff:0.22:0.12[anchor];"
+              "[studio][anchor]overlay=0:0:shortest=1[scene];"
+              "[3:v]scale=150:150[logo];"
+              "[scene][logo]overlay=45:35[branded];"
+              "[branded]"
+              "drawbox=x=0:y=0:w=1080:h=230:color=0x071b46@0.92:t=fill,"
+              "drawbox=x=0:y=230:w=1080:h=8:color=0xe00016:t=fill,"
+              "drawbox=x=0:y=1460:w=1080:h=190:color=0x071b46@0.96:t=fill,"
+              "drawbox=x=0:y=1650:w=1080:h=105:color=0xd50000:t=fill,"
+              "drawbox=x=0:y=1755:w=1080:h=165:color=0x061633:t=fill,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='WORLDLOPE NEWS':fontcolor=white:fontsize=62:x=65:y=58,"
+              "text='WORLDLOPE NEWS':fontcolor=white:fontsize=48:x=215:y=70,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='LIVE':fontcolor=0xff3333:fontsize=48:x=880:y=70,"
+              "text='LIVE':fontcolor=0xff3333:fontsize=46:x=900:y=75,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='BREAKING NEWS':fontcolor=0xff3333:fontsize=46:x=70:y=235,"
+              "text='BREAKING NEWS':fontcolor=white:fontsize=52:x=(w-text_w)/2:y=1672,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "textfile=title.txt:fontcolor=white:fontsize=52:"
-              "x=(w-text_w)/2:y=365:"
-              "box=1:boxcolor=0x102c50@0.85:boxborderw=24,"
+              "textfile=title.txt:fontcolor=white:fontsize=42:"
+              "x=(w-text_w)/2:y=1490:box=1:boxcolor=0x102c50@0.9:boxborderw=18,"
               "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-              "text='FOLLOW FOR THE LATEST NEWS':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=1690,"
+              "textfile=ticker.txt:fontcolor=white:fontsize=30:"
+              "x=w-mod(t*150\\,w+tw):y=1810,"
               "subtitles=captions.srt:force_style='FontName=DejaVu Sans,"
-              "FontSize=22,Bold=1,Outline=2,Alignment=2,MarginV=260'"
+              "FontSize=21,Bold=1,Outline=2,Alignment=2,MarginV=470'"
+              "[v]"
           )
 
           subprocess.run([
@@ -208,7 +263,11 @@ jobs:
               "-f", "lavfi", "-i",
               f"color=c=0x071426:s=1080x1920:r=30:d={duration}",
               "-i", "voice.wav",
-              "-vf", filters,
+              "-stream_loop", "-1", "-i", "presenter.mp4",
+              "-i", "worldlope_logo.png",
+              "-filter_complex", filter_complex,
+              "-map", "[v]", "-map", "1:a",
+              "-t", "30",
               "-c:v", "libx264",
               "-preset", "ultrafast",
               "-pix_fmt", "yuv420p",

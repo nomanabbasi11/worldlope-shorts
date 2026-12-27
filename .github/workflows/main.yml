@@ -190,10 +190,10 @@ jobs:
           )
           presenter_page.raise_for_status()
           video_urls = re.findall(
-              r'https://cdn\\.pixabay\\.com/video/[^\\s"<>]+?\\.mp4',
+              r'https://cdn\.pixabay\.com/video/[^\s"<>]+?\.mp4',
               presenter_page.text
           )
-          video_urls = [html.unescape(u).replace("\\\\u0026", "&") for u in video_urls]
+          video_urls = [html.unescape(u).replace("\\u0026", "&") for u in video_urls]
           if not video_urls:
               raise Exception("Could not find the Pixabay presenter MP4 URL.")
           presenter_url = video_urls[0]
